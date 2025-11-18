@@ -20,6 +20,22 @@
             background: #1f2937;
             color: white;
         }
+        #ticker {
+            display: inline-block;
+            white-space: nowrap;
+            padding: 0.5rem 1rem;
+            animation: scroll-left 25s linear infinite;
+            font-size: 0.875rem;
+        }
+
+        @keyframes scroll-left {
+            from { transform: translateX(0); }
+            to { transform: translateX(-50%); }
+        }
+
+        #ticker:hover {
+            animation-play-state: paused;
+        }
     </style>
 </head>
 
@@ -37,9 +53,12 @@
             </div>
         </div>
     </nav>
-
+   
     <!-- Hero -->
     <main class="pt-24">
+         <div class="w-full bg-gray-900 text-white overflow-hidden">
+        <div id="ticker" class="whitespace-nowrap py-2 text-sm"></div>
+    </div>
         <div
             class="relative w-full h-[500px] bg-cover bg-center bg-[url('https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05')]">
             <div class="absolute inset-0 bg-black/70 flex items-center justify-center">
@@ -83,6 +102,100 @@
                 console.error('Failed to load articles', e);
             }
         }
+        async function fetchPrices() {
+            try {
+                const res = await fetch('/api/crypto-ticker');
+                const json = await res.json();
+                if (!json.success) return null;
+                return json.data;
+            } catch (e) {
+                console.warn("Ticker fetch failed", e);
+                return null;
+            }
+        }
+        function renderTicker(data) {
+            if (!data) return;
+
+            const ticker = document.getElementById('ticker');
+            ticker.innerHTML = '';
+
+            const items = Object.keys(data).map(key => {
+                const coin = data[key];
+                const price = coin.usd?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '—';
+                const change = coin.usd_24h_change?.toFixed(2) || '0.00';
+                const color = coin.usd_24h_change > 0 ? 'text-green-500' :
+                            coin.usd_24h_change < 0 ? 'text-red-500' : 'text-gray-300';
+
+                return `
+                    <span class="mr-8">
+                        <strong>${key.toUpperCase()}</strong> $${price} 
+                        <span class="${color}">(${change}%)</span>
+                    </span>
+                `;
+            }).join('');
+
+            ticker.innerHTML = items + items;
+            ticker.style.animation = 'none';
+            void ticker.offsetHeight;
+            ticker.style.animation = '';
+        }
+
+        async function initTicker() {
+            const prices = await fetchPrices();
+            renderTicker(prices);
+
+            // refresh every 30s
+            setInterval(async () => {
+                const prices = await fetchPrices();
+                renderTicker(prices);
+            }, 30000);
+        }
+        function splitIntoThreeLines(text) {
+            const words = text.trim().split(/\s+/);
+
+            // base split
+            const size = Math.ceil(words.length / 3);
+            let line1 = words.slice(0, size);
+            let line2 = words.slice(size, size * 2);
+            let line3 = words.slice(size * 2);
+
+            // if line3 empty then take last word of line2
+            if (line3.length === 0 && line2.length > 1) {
+                line3.push(line2.pop());
+            }
+
+            // if line2 empty then take last word from line1
+            if (line2.length === 0 && line1.length > 1) {
+                line2.push(line1.pop());
+            }
+
+            // refilling from above rows for fallback
+            if (line2.length === 0 && words.length >= 2) {
+                line2 = [line1.pop()];
+            }
+            if (line3.length === 0 && words.length >= 3) {
+                line3 = [line2.pop()];
+            }
+
+            return [line1.join(' '), line2.join(' '), line3.join(' ')].join('<br>');
+        }
+        function fixOneLineBodies() {
+            document.querySelectorAll('.body-text').forEach(div => {
+                const original = _.unescape(div.dataset.body);
+
+                // skip truncated long bodies
+                if (original.length > 255) return;
+
+                const style = window.getComputedStyle(div);
+                const lineHeight = parseFloat(style.lineHeight);
+                const height = div.offsetHeight;
+
+                // if exactly one line. Approximation~
+                if (height <= lineHeight * 1.2) {
+                    div.innerHTML = splitIntoThreeLines(original);
+                }
+            });
+        }
 
         function renderPage() {
             const start = currentPage * PAGE_LIMIT;
@@ -108,7 +221,7 @@
                 <h2 class="text-4xl font-bold mb-2 text-black hover:text-[#0085A1] cursor-pointer">
                   <a href="${article.url}" target="_blank" rel="noopener noreferrer">${article.title}</a>
                 </h2>
-                <div class="text-lg">
+                <div class="text-lg body-text" data-body="${_.escape(article.body)}">
                   ${article.body.length > 255
                         ? article.body.slice(0, 200).split(' ').slice(0, -1).join(' ') + '...'
                         : article.body}
@@ -124,8 +237,10 @@
           </article>
         `;
             });
-
+            initTicker();
             renderPagination();
+            // Post Render Processing to get div heights 
+            fixOneLineBodies();
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
 
